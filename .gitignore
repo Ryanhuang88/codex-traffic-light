@@ -1,0 +1,13 @@
+.DS_Store
+*.swp
+*.log
+
+# Build output
+CodexTrafficLight
+CodexTrafficLight.app/
+
+# Local runtime/status files
+status.json
+bridge.log
+app.log
+
