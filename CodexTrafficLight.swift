@@ -412,8 +412,7 @@ final class CodexDetector {
     }
 
     private func scanItermByAccessibility() -> (sessions: [CodexSession]?, error: String?) {
-        let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let trusted = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
+        let trusted = AXIsProcessTrusted()
         guard trusted else {
             return (nil, "尚未授予辅助功能权限。请在 系统设置 -> 隐私与安全性 -> 辅助功能 中允许 Codex Traffic Light。")
         }
@@ -1263,11 +1262,23 @@ final class TrafficPanelView: NSView {
         let accessibilityOK = AXIsProcessTrusted()
 
         var statusText = "缺失"
+        var statusFresh = false
         if let data = try? Data(contentsOf: statusURL),
            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let updatedAt = object["updated_at"] as? TimeInterval {
             let age = Date().timeIntervalSince1970 - updatedAt
-            statusText = age <= 30 ? String(format: "新鲜 %.1fs", age) : String(format: "过期 %.1fs", age)
+            statusFresh = age <= 30
+            statusText = statusFresh ? String(format: "新鲜 %.1fs", age) : String(format: "过期 %.1fs", age)
+        }
+
+        let bridgeHealthy = bridgeOK && runtimeOK && statusFresh
+        let accessibilityText: String
+        if accessibilityOK {
+            accessibilityText = "OK"
+        } else if bridgeHealthy {
+            accessibilityText = "未授权（桥接可用，非必需）"
+        } else {
+            accessibilityText = "未授权"
         }
 
         var nextSteps: [String] = []
@@ -1277,7 +1288,7 @@ final class TrafficPanelView: NSView {
         if !runtimeOK {
             nextSteps.append("iTerm 执行 Scripts -> Manage -> Check for updated runtime")
         }
-        if !accessibilityOK {
+        if !accessibilityOK && !bridgeHealthy {
             nextSteps.append("打开辅助功能权限")
         }
         if runtimeOK && statusText == "缺失" {
@@ -1288,7 +1299,7 @@ final class TrafficPanelView: NSView {
         }
 
         return [
-            "诊断：bridge=\(bridgeOK ? "OK" : "缺失") · runtime=\(runtimeOK ? "OK" : "缺失") · 辅助功能=\(accessibilityOK ? "OK" : "未授权") · 状态文件=\(statusText)",
+            "诊断：bridge=\(bridgeOK ? "OK" : "缺失") · runtime=\(runtimeOK ? "OK" : "缺失") · 辅助功能=\(accessibilityText) · 状态文件=\(statusText)",
             "下一步：\(nextSteps.joined(separator: "；"))"
         ].joined(separator: "\n")
     }
@@ -1725,6 +1736,7 @@ if CommandLine.arguments.contains("--doctor") {
     print("python_runtime=\(runtimeURL.path) [\(mark(runtimeInstalled))]")
     print("status_file=\(statusURL.path) [\(mark(fm.fileExists(atPath: statusURL.path)))]")
 
+    var statusFresh = false
     if let statusData = try? Data(contentsOf: statusURL),
        let object = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any] {
         let updatedAt = object["updated_at"] as? TimeInterval
@@ -1732,13 +1744,24 @@ if CommandLine.arguments.contains("--doctor") {
         print("status_source=\(object["source"] as? String ?? "unknown")")
         print("status_state=\(object["state"] as? String ?? "unknown")")
         if let age {
-            print(String(format: "status_age=%.1fs fresh=%@", age, age <= 30 ? "true" : "false"))
+            statusFresh = age <= 30
+            print(String(format: "status_age=%.1fs fresh=%@", age, statusFresh ? "true" : "false"))
         } else {
             print("status_age=unknown fresh=false")
         }
         if let error = object["error"] as? String, !error.isEmpty {
             print("status_error=\(error)")
         }
+    }
+
+    let bridgeHealthy = menuInstalled
+        && autoLaunchInstalled
+        && runtimeInstalled
+        && statusFresh
+        && fileMatchesSource(menuScriptURL)
+        && fileMatchesSource(autoLaunchScriptURL)
+    if !axTrusted && bridgeHealthy {
+        print("accessibility_note=optional fallback; fresh iTerm bridge is active")
     }
 
     var nextSteps: [String] = []
@@ -1750,7 +1773,7 @@ if CommandLine.arguments.contains("--doctor") {
     } else if !fm.fileExists(atPath: statusURL.path) {
         nextSteps.append("In iTerm, run Scripts -> CodexTrafficBridge or restart iTerm for AutoLaunch.")
     }
-    if !axTrusted {
+    if !axTrusted && !bridgeHealthy {
         nextSteps.append("Grant Accessibility permission to CodexTrafficLight in System Settings -> Privacy & Security -> Accessibility.")
     }
     if nextSteps.isEmpty {
