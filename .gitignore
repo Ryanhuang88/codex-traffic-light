@@ -1,13 +1,19 @@
 .DS_Store
 *.swp
 *.log
+*.tmp
 
 # Build output
 CodexTrafficLight
 CodexTrafficLight.app/
+.build/
+DerivedData/
 
 # Local runtime/status files
 status.json
 bridge.log
 app.log
 
+# Local editor/project state
+.vscode/
+.idea/
